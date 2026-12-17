@@ -525,14 +525,17 @@ export type VaultCliRunner = (
   cmd: string,
   args: readonly string[],
   input?: string,
+  env?: NodeJS.ProcessEnv,
 ) => { status: number | null; stdout: string; stderr: string; error?: Error };
 
 function defaultCliRunner(
   cmd: string,
   args: readonly string[],
   input?: string,
+  env?: NodeJS.ProcessEnv,
 ): { status: number | null; stdout: string; stderr: string; error?: Error } {
   const res = spawnSync(cmd, [...args], {
+    env,
     input,
     encoding: "utf8",
     shell: false,
@@ -566,8 +569,25 @@ export class MacOsKeychainVaultProvider implements VaultProvider {
     this.runner = opts?.runner ?? defaultCliRunner;
   }
 
+  // The desktop test profile changes HOME. Only security may see the OS account's home.
+  private runSecurity(args: readonly string[], input?: string) {
+    if (vaultNamespace !== "agy-family-control-office") return this.runner(this.securityExe, args, input);
+    const { homedir, uid } = os.userInfo();
+    const file = path.join(homedir, "Library", "Keychains", "login.keychain-db");
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.uid !== uid || /["\r\n]/.test(file)) {
+      throw new Error("Existing login keychain unavailable. Do not reset the default keychain.");
+    }
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: homedir };
+    delete env.CFFIXED_USER_HOME;
+    // security -i reads its positional keychain argument from the same stdin command.
+    return input
+      ? this.runner(this.securityExe, args, input.trimEnd() + ' "' + file + '"\n', env)
+      : this.runner(this.securityExe, [...args, file], undefined, env);
+  }
+
   private readKeychainSecret(account: string): string | null {
-    const res = this.runner(this.securityExe, [
+    const res = this.runSecurity([
       "find-generic-password",
       "-s",
       MACOS_KEYCHAIN_SERVICE,
@@ -596,7 +616,7 @@ export class MacOsKeychainVaultProvider implements VaultProvider {
     const escapedAcct = account.replace(/"/g, '\\"');
     const escapedVal = secretValue.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     const batchCmd = `add-generic-password -U -s "${escapedSvc}" -a "${escapedAcct}" -w "${escapedVal}"\n`;
-    const res = this.runner(this.securityExe, ["-i"], batchCmd);
+    const res = this.runSecurity(["-i"], batchCmd);
     if (res.error) {
       throw new Error(`macOS Keychain CLI error: ${res.error.message}`);
     }
@@ -608,7 +628,7 @@ export class MacOsKeychainVaultProvider implements VaultProvider {
   }
 
   private deleteKeychainSecret(account: string): boolean {
-    const res = this.runner(this.securityExe, [
+    const res = this.runSecurity([
       "delete-generic-password",
       "-s",
       MACOS_KEYCHAIN_SERVICE,

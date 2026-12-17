@@ -1185,6 +1185,15 @@ export function createAccountCredentialVault(opts?: {
 }): AccountCredentialVault {
   const platform = opts?.platform ?? process.platform;
   const env = opts?.env ?? process.env;
+  // Office validation must never inspect, copy or delete credentials of a desktop account.
+  if (env.AGY_FC_OFFICE_PROFILE === "1" || process.env.AGY_FC_OFFICE_PROFILE === "1") {
+    return {
+      backend: "unsupported", unsupportedReasonCode: "office_profile", isSupported: () => false,
+      inspectTarget: () => ({ ok: false, exists: false, unavailable: true, bytes: 0,
+        hash: "", email: "", profileKey: "", refreshHash: "" }),
+      inspectMany: () => new Map(), copyTarget: () => ({ ok: false }), removeTarget: () => false,
+    };
+  }
   if (platform === "win32") {
     return new Win32CredManAccountVault(env);
   }
