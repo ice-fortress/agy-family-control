@@ -55,6 +55,7 @@ export async function startNodeServer({
   disableBackgroundJobs = dbPath === ":memory:",
   pricingFetchFn = undefined,
   webhookFetchFn = undefined,
+  officeHttp = undefined,
 } = {}) {
   const cfHubMod = await import("../../cf-hub/src/index.ts");
   const worker = cfHubMod.default;
@@ -172,6 +173,11 @@ export async function startNodeServer({
         return;
       }
       const url = new URL(rawPath, base);
+      if (officeHttp && !officeHttp.accept(req, url)) {
+        res.writeHead(403, ERROR_HEADERS);
+        res.end();
+        return;
+      }
 
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) {
@@ -215,7 +221,15 @@ export async function startNodeServer({
         passThroughOnException() {},
       };
 
-      const webRes = await worker.fetch(webReq, env, ctx);
+      // Keep shell authentication, CSP and rate limits. Never reuse a native JS ETag.
+      const officeScript = officeHttp && proto === "http" && method === "GET" && url.pathname === "/app.js";
+      if (officeScript) webReq.headers.delete("if-none-match");
+      let webRes = await worker.fetch(webReq, env, ctx);
+      if (officeScript && webRes.status === 200) {
+        webRes = new Response(officeHttp.dashboard(await webRes.text()), { headers: webRes.headers });
+        webRes.headers.delete("etag");
+        webRes.headers.set("cache-control", "no-store");
+      }
       if (pendingWaitUntils.length > 0) {
         await Promise.allSettled(pendingWaitUntils);
       }

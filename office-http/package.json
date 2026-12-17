@@ -1,0 +1,18 @@
+{
+  "name": "office-http-test",
+  "scripts": {
+    "test": "node --test test.mjs",
+    "start": "node start.mjs"
+  },
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "esbuild": "0.28.2"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  }
+}
