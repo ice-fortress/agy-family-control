@@ -1,13 +1,13 @@
 {
   "version": "0.8.1",
-  "generatedAtMs": 1797500743075,
+  "generatedAtMs": 1797501918202,
   "files": {
     "plugin.json": "9490082ee5ddc9603a9759fe8ca7beb37568a5a7eba92b5c211d9f1baff814d7",
     "hooks.json": "d20a524d8badc253ee8ef4dac39aaf06be369fd7da0556f794ab6f6bcfa0cc33",
     "mcp_config.json": "ef7f1be7a3575c0bf3390c92fe46eba4eaed50570a70a6b15472229fcf5ea114",
     "dist/hooks/hook-runner.mjs": "7aa7b63c1d926c06e6342480037dcfa0ddc4a456d3ef75dfa65ca7f5e8441244",
-    "dist/hooks/sync-detached.mjs": "939b8d1c53fbc473c5ab8672acce419082f6e362f0982398b036dc197bd6a4cf",
-    "dist/mcp-app/server.mjs": "0d397e6e50fe1fb73bf6c111756ec0877c4b8e7b14afa4e7ea39af3f9f509fea",
+    "dist/hooks/sync-detached.mjs": "58a93552f0a2aecc3fe6afbeaa491caa98aed6ee58dadefe9aa2b69f8d488405",
+    "dist/mcp-app/server.mjs": "9ddda7fa2827d355923e240f6d4d12e5558646ca6851e9c43a4296b1502c9f7d",
     "dist/mcp-app/app.html": "827eeddd2bdd8ce9d2ce4687c5fb866f13eae64018ca798e51861373d861058d",
     "sidecars/monitor/main.mjs": "4e1b39ca9ddb53bf872936752af06702492758bc59374aff2aad342d8050b393",
     "sidecars/monitor/composer-hud-bridge.mjs": "fb9ebce28ad57cc25edaa19a967fc82e7d56149e7064a326200ac8dc40237fe0",
@@ -16,5 +16,5 @@
     "sidecars/monitor/win32-vote-popup.mjs": "9b8d98725162720617ac85478a4336d60437bbfffc877be67a887f8ea1749670",
     "sidecars/monitor/sidecar.json": "ce1061f2aeb21c8e3ae7bb699df144da2ce21ee80bfef590b4605b070a1fa047"
   },
-  "clientBuildHash": "a33b0dc4e02deb34eb8f2a946a796a522358393321450c89fb5a9738b5d62ba1"
+  "clientBuildHash": "d9b4778f8fca34348f6dd01508f12d07150fdffbdfeac6966a2a8c637d1471b2"
 }

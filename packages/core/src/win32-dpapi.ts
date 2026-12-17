@@ -16,7 +16,9 @@ const textEncoder = new TextEncoder();
 
 // The disposable desktop profile must not share vault entries with the installed production plugin.
 const vaultNamespace = process.env.AGY_FC_OFFICE_PROFILE === "1" ? "agy-family-control-office" : "agy-family-control";
-export const WIN32_VAULT_TARGET_PREFIX = `${vaultNamespace}:vault:`;
+// Keep a separately enrolled desktop device distinct from the synthetic validation device.
+const officeDesktop = vaultNamespace === "agy-family-control-office" && process.env.AGY_FC_OFFICE_DEVICE_SLOT === "desktop";
+export const WIN32_VAULT_TARGET_PREFIX = officeDesktop ? `${vaultNamespace}:vault:desktop:` : `${vaultNamespace}:vault:`;
 
 export function buildVaultTargetName(familyId: string): string {
   const norm = familyId.trim().toLowerCase();

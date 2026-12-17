@@ -44,7 +44,7 @@ async function fixture(t: TestContext, remote=false, authenticated=true) {
   const config = LocalConfigSchema.parse({schemaVersion:2, familyId, deviceId:randomUUID(), hubApiBaseUrl:'https://hub.example.test',knownFamilyAccountBlindIds:ids.slice(0,2),personalAccountBlindIds:[ids[2]]});
   fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify(config));
   fs.mkdirSync(path.join(dir,'Antigravity'));
-  const state = {index:0, status:200, pulseStatus:400, quota:0.92, failQuota:false, calls:[] as string[], pulses:[] as any[], delay:null as null|Promise<void>};
+  const state = {index:0, tier:"", status:200, pulseStatus:400, quota:0.92, failQuota:false, calls:[] as string[], pulses:[] as any[], delay:null as null|Promise<void>};
   function login(index:number) {
     state.index=index;
     fs.writeFileSync(path.join(dir,'Antigravity','app_storage.json'),JSON.stringify({'agy.onboarding.lastLoginUsername':emails[index]}));
@@ -56,7 +56,7 @@ async function fixture(t: TestContext, remote=false, authenticated=true) {
     fetchImpl: async (input,init)=>{
       const url = new URL(String(input));
       if (url.hostname==='127.0.0.1') {
-        if(url.pathname.includes('GetUserStatus')) return Response.json({userStatus:{email:emails[state.index]}});
+        if(url.pathname.includes('GetUserStatus')) return Response.json({userStatus:{email:emails[state.index],userTier:{id:state.tier}}});
         if(url.pathname.includes('RetrieveUserQuotaSummary')) return Response.json({response:{groups:[{buckets:[{bucketId:'gemini-5h',remainingFraction:state.quota}]}]}},{status:state.failQuota?503:200});
         return Response.json({});
       }
@@ -318,4 +318,21 @@ test('an unreachable remote LS with both fields is distinct from missing authent
   env.ANTIGRAVITY_LS_ADDRESS='https://example.test:443';
   assert.equal((await rt.refreshNow()).identityError,'ls_unavailable');
   assert.equal(state.calls.length,0);
+});
+
+test('isolated live validation rejects Pro and unknown subscription identities before probing', async t => {
+  const initial = { ...process.env };
+  t.after(() => { process.env = initial; });
+  process.env.AGY_FC_OFFICE_PROFILE = '1';
+  process.env.AGY_FC_OFFICE_DEVICE_SLOT = 'desktop';
+  const { rt, state } = await fixture(t);
+  for (const tier of ['', 'pro']) {
+    state.tier = tier;
+    const snapshot = await rt.refreshNow();
+    assert.equal(snapshot.activeAccountBlindId, null);
+    assert.equal(state.calls.length, 0);
+  }
+  state.tier = 'g1-ultra-tier';
+  assert.equal((await rt.refreshNow()).mode, 'authorized_family');
+  assert.equal(state.pulses.length, 1);
 });

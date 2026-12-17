@@ -1567,7 +1567,10 @@ export class FamilyControlRuntime {
     const localIdentityFp = userStatus?.localIdentityFingerprint ?? storedFp;
     const storageUnverified = !storedFp;
     const confirmedFingerprint = storedFp;
-    const blind = userStatus?.accountBlindId?.toLowerCase() ?? null;
+    // Fail closed if the live validation session leaves the approved subscription.
+    const officeDesktop = process.env.AGY_FC_OFFICE_PROFILE === "1" && process.env.AGY_FC_OFFICE_DEVICE_SLOT === "desktop";
+    const tierMatches = !officeDesktop || /ultra/i.test([userStatus?.credits.userTierId, userStatus?.credits.userTierName].join(" "));
+    const blind = tierMatches ? userStatus?.accountBlindId?.toLowerCase() ?? null : null;
     const conflict = Boolean(userStatus?.signedIn && (storedFp !== localIdentityFp ||
       userStatus.storageConfirmedFingerprint !== desktopFp));
     if (!changed && ((blind && prevSnapshot.activeAccountBlindId && blind !== prevSnapshot.activeAccountBlindId) ||

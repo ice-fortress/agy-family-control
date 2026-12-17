@@ -570,7 +570,9 @@ export function recordOutboundAudit(
   },
 ): OutboundAuditEntry {
   assertZeroForbiddenOutboundData(entryInput.payload, "$.audit.payload");
-  const validatedEntry = OutboundAuditEntrySchema.parse(entryInput);
+  // Never persist a one-time invitation, including when enrollment failed.
+  const validatedEntry = OutboundAuditEntrySchema.parse(entryInput.endpointPath === "/api/v1/agent/enroll"
+    ? { ...entryInput, payload: null } : entryInput);
 
   const auditPath = path.resolve(
     options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath(),
