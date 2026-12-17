@@ -14,7 +14,9 @@ import { atomicWriteFileSync, ensureDirSync } from "./win32-fs-safe.ts";
 
 const textEncoder = new TextEncoder();
 
-export const WIN32_VAULT_TARGET_PREFIX = "agy-family-control:vault:";
+// The disposable desktop profile must not share vault entries with the installed production plugin.
+const vaultNamespace = process.env.AGY_FC_OFFICE_PROFILE === "1" ? "agy-family-control-office" : "agy-family-control";
+export const WIN32_VAULT_TARGET_PREFIX = `${vaultNamespace}:vault:`;
 
 export function buildVaultTargetName(familyId: string): string {
   const norm = familyId.trim().toLowerCase();
@@ -545,8 +547,8 @@ function defaultCliRunner(
   };
 }
 
-const MACOS_KEYCHAIN_SERVICE = "agy-family-control";
-const MACOS_MASTER_WRAP_ACCOUNT = "agy-family-control:master-wrap-v1";
+const MACOS_KEYCHAIN_SERVICE = vaultNamespace;
+const MACOS_MASTER_WRAP_ACCOUNT = `${vaultNamespace}:master-wrap-v1`;
 
 /**
  * macOS Keychain Vault Provider backed by `/usr/bin/security` (`find/add/delete-generic-password`).
@@ -709,8 +711,8 @@ export class MacOsKeychainVaultProvider implements VaultProvider {
 // 4. Linux `secret-tool` (libsecret) + `0o600` PBKDF2-AES-256-GCM Keyfile Fallback
 // ============================================================================
 
-const LINUX_LIBSECRET_SERVICE = "agy-family-control";
-const LINUX_MASTER_WRAP_TARGET = "agy-family-control:master-wrap-v1";
+const LINUX_LIBSECRET_SERVICE = vaultNamespace;
+const LINUX_MASTER_WRAP_TARGET = `${vaultNamespace}:master-wrap-v1`;
 const KEYFILE_PBKDF2_ITERS = 210_000;
 
 interface EncryptedKeyfileStore {
@@ -745,7 +747,7 @@ export class LinuxSecretVaultProvider implements VaultProvider {
     const defaultConfigRoot =
       process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config");
     this.vaultDir = path.resolve(
-      opts?.vaultDir ?? path.join(defaultConfigRoot, "agy-family-control"),
+      opts?.vaultDir ?? path.join(defaultConfigRoot, vaultNamespace),
     );
     this.keyfilePath = path.join(this.vaultDir, "vault.enc.json");
     this.keyfileSeedPath = path.join(this.vaultDir, ".vault-kdf.seed");

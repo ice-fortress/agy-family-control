@@ -36,6 +36,7 @@ import {
   QuotaOverrideRequestOutboundSchema,
   QuotaStateSnapshotSchema,
   readLocalSealKeySync,
+  readOfficeTestOrigin,
   readLocalSessionTelemetry,
   readLocalTamperStateSync,
   readRecentOutboundAuditEntries,
@@ -2434,6 +2435,7 @@ export async function buildUiAppViewState(params: {
   const realtimeWsConnected = Boolean(params.runtime.isRealtimeWsConnected?.());
   const enrolled = Boolean(config.familyId && endpointOrigin);
   const hub: UiHubStatusView = {
+    officeTestOrigin: readOfficeTestOrigin(params.pluginDataDir),
     enrolled,
     airGapped:
       !enrolled || snapshot.pendingSwitch || snapshot.mode === "signed_out" ||

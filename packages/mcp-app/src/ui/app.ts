@@ -5770,6 +5770,11 @@ class FamilyControlUiController {
     `;
 
     return `
+      ${hub.officeTestOrigin ? `<section class="fc-card fc-card-danger" role="alert">
+        <strong>${this.locale === "en" ? "Office HTTP test only" : "仅限办公室 HTTP 测试"}</strong>
+        <code>${escapeHtml(hub.officeTestOrigin)}</code>
+        <p>${this.locale === "en" ? "Plaintext transport. Codes and metadata can be intercepted, responses altered. Use disposable test accounts only." : "明文传输，绑定码和元数据可能被截获，响应可能被篡改。仅使用一次性测试账号和密钥。"}</p>
+      </section>` : ""}
       ${!hub.enrolled ? enrollmentCardHtml : ""}
 
       <section class="fc-card ${integrityTampered ? "fc-card-danger" : integrityVerified ? "fc-card-ok" : ""}">

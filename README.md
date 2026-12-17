@@ -1,3 +1,5 @@
+> **办公室 HTTP 测试分支**　同事请按[独立安装、启动与绑定说明](./office-http/README.md)操作。仅供隔离测试，HTTP 明文传输有泄露风险。
+
 <div align="center">
   <img src="./assets/logo.svg" alt="agy-family-control Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>

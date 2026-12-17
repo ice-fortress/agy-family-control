@@ -34,6 +34,7 @@ import {
   formatUsdAndCny,
   formatZeroPiiStatusCard,
   isLoopbackHost,
+  readOfficeTestOrigin,
   localizeErrorCode,
   MAX_CHAT_PLAINTEXT_CHARS,
   QuietHoursConfigSchema,
@@ -421,6 +422,12 @@ export function buildModelSafePanelView(
   delete copy.switchIntent;
   delete copy.localTelemetry;
   delete copy.auditFileUri;
+  if (view.hub?.officeTestOrigin) {
+    const { officeTestOrigin, ...hub } = view.hub;
+    if (hub.endpointOrigin === officeTestOrigin) hub.endpointOrigin = null;
+    if (hub.dashboardOrigin === officeTestOrigin) hub.dashboardOrigin = null;
+    copy.hub = hub;
+  }
   return copy;
 }
 
@@ -1719,7 +1726,7 @@ export async function createFamilyControlMcpServer(
     async (args) => {
       try {
         const invitation = args.joinPackage
-          ? decodeJoinPackage(args.joinPackage, { allowLocalhostHttp: options?.allowLocalhostHttp })
+          ? decodeJoinPackage(args.joinPackage, { allowLocalhostHttp: options?.allowLocalhostHttp, officeTestOrigin: readOfficeTestOrigin(dirs.pluginDataDir) })
           : args;
         const { endpointUrl, familyId, enrollmentCode, dashboardUrl } = invitation;
         if (!endpointUrl || !familyId || !enrollmentCode || enrollmentCode.length < 12) {
@@ -2466,6 +2473,7 @@ export async function createFamilyControlMcpServer(
         let parsed: ReturnType<typeof decodeJoinPackage> | null = null;
         if (args.raw && args.raw.trim().length > 0) {
           parsed = decodeJoinPackage(args.raw, {
+            officeTestOrigin: readOfficeTestOrigin(dirs.pluginDataDir),
             allowLocalhostHttp: options?.allowLocalhostHttp,
           });
         }
@@ -2501,18 +2509,20 @@ export async function createFamilyControlMcpServer(
             Boolean(options?.allowLocalhostHttp) &&
             parsedUrl.protocol === "http:" &&
             isLoopbackHost(parsedUrl.hostname);
-          if (!isHttps && !isLocalAllowed) {
+          const officeTestOrigin = readOfficeTestOrigin(dirs.pluginDataDir, targetEndpoint);
+          if (!isHttps && !isLocalAllowed && !officeTestOrigin) {
             throw new Error(
               isZh ? "同步接口地址必须使用 https://" : "Endpoint URL must use https://",
             );
           }
 
+          const healthPath = officeTestOrigin ? "/health" : "/healthz";
           const startMs = Date.now();
           let statusCode: number | null = null;
           let reachable = false;
           try {
             const { response } = await auditedFetch({
-              method: "GET", url: `${targetEndpoint}/healthz`, timeoutMs: 4000,
+              method: "GET", url: `${targetEndpoint}${healthPath}`, timeoutMs: 4000, officeTestOrigin,
               auditFilePath: dirs.auditFilePath, allowLocalhostHttp: options?.allowLocalhostHttp,
               proxyUrl: loadOrCreateLocalConfig(dirs.pluginDataDir).proxyUrl,
               fetchImpl: options?.fetchImpl,
@@ -2538,8 +2548,8 @@ export async function createFamilyControlMcpServer(
                   ? "连接异常：该地址似乎是网页看板域名，请改填 Agent API 同步域名（如 agy-api.*）。"
                   : "Connection failed: this looks like a Web Dashboard domain; use the Agent API endpoint (e.g. agy-api.*)."
                 : isZh
-                  ? `无法连通 /healthz（HTTP ${statusCode ?? "离线"}，耗时 ${latencyMs}ms），请检查网络或代理设置。`
-                  : `Unable to reach /healthz (HTTP ${statusCode ?? "offline"}, ${latencyMs}ms). Check network or proxy.`,
+                  ? `无法连通 ${healthPath}（HTTP ${statusCode ?? "离线"}，耗时 ${latencyMs}ms），请检查网络或代理设置。`
+                  : `Unable to reach ${healthPath} (HTTP ${statusCode ?? "offline"}, ${latencyMs}ms). Check network or proxy.`,
           };
         }
 
@@ -3210,11 +3220,35 @@ export async function startStdioMcpServer(
     }
   }
 
-  const stopUpdates = !isTempTest ? created.updater.start() : undefined;
+  // The Node test hub has no WebSocket pushes. Keep the ordinary identity checks,
+  // transcript scanner, encrypted queue and signed retry path on every heartbeat.
+  const officeOrigin = readOfficeTestOrigin(pluginDataDir);
+  let officeTimer: ReturnType<typeof setTimeout> | undefined;
   let shutdownDone = false;
+  const scheduleOfficePulse = () => {
+    if (!officeOrigin || shutdownDone || readOfficeTestOrigin(pluginDataDir) !== officeOrigin) return;
+    officeTimer = setTimeout(async () => {
+      if (shutdownDone || readOfficeTestOrigin(pluginDataDir) !== officeOrigin) return;
+      try {
+        const config = loadOrCreateLocalConfig(pluginDataDir);
+        if (config.hubApiBaseUrl !== officeOrigin || !config.familyId) return;
+        const snapshot = await runtime.getSnapshot();
+        if (snapshot.syncHealth?.authRevoked) return;
+        if (Date.now() - (snapshot.syncHealth?.lastAttemptAtMs ?? 0) >= 25000) await runtime.refreshNow();
+      } catch {
+        // A transient failure still schedules a fresh identity check after the request completes.
+      } finally {
+        scheduleOfficePulse();
+      }
+    }, 30000);
+    officeTimer.unref();
+  };
+  scheduleOfficePulse();
+  const stopUpdates = !isTempTest && !officeOrigin ? created.updater.start() : undefined;
   const cleanupAll = (): void => {
     if (shutdownDone) return;
     shutdownDone = true;
+    if (officeTimer) clearTimeout(officeTimer);
     stopUpdates?.();
     if (realtimeDebounce) clearTimeout(realtimeDebounce);
     if (sidecarHbDebounce !== null) {

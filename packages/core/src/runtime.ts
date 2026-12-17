@@ -1,3 +1,4 @@
+import { readOfficeTestOrigin } from "./outbound-auditor.ts";
 import { randomUUID, webcrypto, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -1057,6 +1058,7 @@ export class FamilyControlRuntime {
             kE2ee: mat.kE2ee,
             auditFilePath: this.auditFilePath,
             allowLocalhostHttp: this.opts.allowLocalhostHttp,
+            officeTestOrigin: readOfficeTestOrigin(this.pluginDataDir, config.hubApiBaseUrl),
             fetchImpl: this.opts.fetchImpl,
             clockOffsetMs: config.clockOffsetMs,
             proxyUrl: config.proxyUrl,
@@ -1092,7 +1094,7 @@ export class FamilyControlRuntime {
     const snap = await this.getSnapshot();
     const cryptoMat = await this.loadCryptoMaterial(config, snap);
     if (
-      !cryptoMat.syncCtx ||
+      !cryptoMat.syncCtx || cryptoMat.syncCtx.officeTestOrigin ||
       !snap.activeAccountBlindId ||
       snap.mode !== "authorized_family" ||
       snap.pendingSwitch || snap.realtimeAvailable === false
@@ -2651,6 +2653,8 @@ export class FamilyControlRuntime {
     let config = this.loadOrCreateConfig();
     const familyId = input.familyId.trim().toLowerCase();
     const endpointUrl = input.endpointUrl.trim().replace(/\/+$/, "");
+    if (readOfficeTestOrigin(this.pluginDataDir, endpointUrl) &&
+        input.dashboardUrl && input.dashboardUrl !== endpointUrl) throw new Error("Office dashboard origin mismatch");
     const extra = Boolean(!input.dryRun && config.familyId && config.familyId !== familyId);
     const fp = readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
     if (!input.dryRun && config.familyId === familyId && config.hubApiBaseUrl &&
@@ -2684,6 +2688,7 @@ export class FamilyControlRuntime {
         dryRun: input.dryRun,
         auditFilePath: this.auditFilePath,
         allowLocalhostHttp: this.opts.allowLocalhostHttp,
+        officeTestOrigin: readOfficeTestOrigin(this.pluginDataDir, endpointUrl),
         fetchImpl: this.opts.fetchImpl,
         proxyUrl: config.proxyUrl,
       });
@@ -2958,6 +2963,7 @@ export class FamilyControlRuntime {
             const ed25519PrivateKey = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
             const roster = await fetchAgentRoster({accountBlindId,ctx:{
               familyId,deviceId:link.deviceId,hubApiBaseUrl:link.hubApiBaseUrl,
+              officeTestOrigin: readOfficeTestOrigin(this.pluginDataDir, link.hubApiBaseUrl),
               ed25519PrivateKey,kE2ee:keys.kE2ee,isCurrent:current,fetchImpl:this.opts.fetchImpl,
               auditFilePath:this.auditFilePath,allowLocalhostHttp:this.opts.allowLocalhostHttp,proxyUrl:config.proxyUrl,
             }});

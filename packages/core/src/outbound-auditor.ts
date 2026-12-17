@@ -487,6 +487,26 @@ async function fetchThroughHttpProxy(params: {
   });
 }
 
+// Local opt-in only. Never infer trust from a join URI, a server response or a saved binding.
+export function isOfficeTestOrigin(origin: string): boolean {
+  const match = /^http:\/\/([0-9.]+):([1-9][0-9]{3,4})$/.exec(origin);
+  if (!match || !net.isIPv4(match[1]!)) return false;
+  const port = Number(match[2]);
+  return /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(match[1]!) &&
+    port >= 1024 && port <= 65535 && port !== 8787;
+}
+
+export function readOfficeTestOrigin(dir: string, endpoint?: string): string | undefined {
+  if (endpoint !== undefined && !endpoint.startsWith("http://")) return undefined;
+  try {
+    const origin = fs.readFileSync(path.join(dir, "office-http-origin.txt"), "utf8").trim();
+    if (endpoint !== undefined && endpoint !== origin) return undefined;
+    return isOfficeTestOrigin(origin) ? origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Enforces HTTPS-only transport (except explicit localhost in dev/test), zero embedded URL credentials,
  * and zero query-string PII leakage before opening any socket.
@@ -510,13 +530,11 @@ export function validateOutboundTargetUrl(
   const allowedSecureProtocols = new Set(["https:", "wss:"]);
   const allowedLocalProtocols = new Set(["http:", "ws:", "https:", "wss:"]);
 
-  // An explicit, pinned test origin only permits the three HTTP agent routes.
+  // Pin all plaintext requests, including connection checks and identity recovery.
   if (options?.officeTestOrigin !== undefined) {
-    const port = Number(parsedUrl.port);
-    if (parsedUrl.protocol !== "http:" || parsedUrl.origin !== options.officeTestOrigin ||
-        !net.isIPv4(parsedUrl.hostname) || !/^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(parsedUrl.hostname) ||
-        port < 1024 || port === 8787 || parsedUrl.hash ||
-        !["/api/v1/agent/enroll", "/api/v1/agent/enrollment-key", "/api/v1/sync/pulse"].includes(parsedUrl.pathname)) {
+    if (!isOfficeTestOrigin(options.officeTestOrigin) || parsedUrl.origin !== options.officeTestOrigin ||
+        parsedUrl.hash || !["/health", "/api/v1/agent/enroll", "/api/v1/agent/enrollment-key",
+          "/api/v1/agent/identity-probe", "/api/v1/agent/roster", "/api/v1/sync/pulse"].includes(parsedUrl.pathname)) {
       throw new Error("Invalid office HTTP test target");
     }
   } else if (options?.allowLocalhostHttp && isLocal) {
@@ -725,6 +743,10 @@ export async function auditedFetch<TPayload = undefined>(
     };
   }
 
+  if (params.officeTestOrigin && (process.env.NODE_USE_ENV_PROXY === "1" ||
+      process.execArgv.includes("--use-env-proxy") || process.env.NODE_OPTIONS?.includes("--use-env-proxy"))) {
+    throw new Error("Disable Node environment proxies for office HTTP testing");
+  }
   const fetchFn = params.fetchImpl ?? globalThis.fetch;
   const controller = new AbortController();
   const timeoutMs = params.timeoutMs ?? 8_000;

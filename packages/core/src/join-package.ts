@@ -4,7 +4,7 @@ import {
   formatDualResetTime,
   isFlowBucket,
 } from "./bucket-labels.ts";
-import { isLoopbackHost } from "./outbound-auditor.ts";
+import { isLoopbackHost, isOfficeTestOrigin } from "./outbound-auditor.ts";
 import { classifyQuotaAlertTier } from "./quota-engine.ts";
 import {
   assertZeroForbiddenOutboundData,
@@ -108,7 +108,7 @@ export function encodeJoinPackage(
  */
 export function decodeJoinPackage(
   uri: string,
-  opts?: { allowLocalhostHttp?: boolean },
+  opts?: { allowLocalhostHttp?: boolean; officeTestOrigin?: string },
 ): DecodedJoinPackage {
   const trimmed = typeof uri === "string" ? uri.trim() : "";
   if (!trimmed.startsWith(JOIN_PACKAGE_PREFIX)) {
@@ -127,6 +127,14 @@ export function decodeJoinPackage(
   }
 
   const parsed = JoinPackagePayloadSchema.parse(rawJson);
+  if (opts?.officeTestOrigin && parsed.endpointUrl === opts.officeTestOrigin &&
+      isOfficeTestOrigin(parsed.endpointUrl)) {
+    const { endpointUrl, dashboardUrl, ...fields } = parsed;
+    if (dashboardUrl !== undefined && dashboardUrl !== endpointUrl) throw new Error("Office dashboard origin mismatch");
+    // These two exact, locally pinned URL fields are routing metadata, never sent as payload.
+    assertZeroForbiddenOutboundData(fields, "joinPackage");
+    return { version: 1, endpointUrl, dashboardUrl, familyId: fields.familyId, enrollmentCode: fields.enrollmentCode };
+  }
   const allowLocalhostHttp = opts?.allowLocalhostHttp === true;
   const endpointUrl = validateSafeJoinUrl(
     parsed.endpointUrl,

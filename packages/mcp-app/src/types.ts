@@ -420,6 +420,7 @@ export interface UiPolicyStateView {
 }
 
 export interface UiHubStatusView {
+  officeTestOrigin?: string;
   enrolled: boolean;
   airGapped: boolean;
   privacyMode: "e2ee_strict" | "pseudonymous_standard";
