@@ -10,7 +10,9 @@ import https from "node:https";
 import { chromium } from "playwright-core";
 import { startNodeServer } from "../packages/server-node/src/server.mjs";
 import { DASHBOARD_JS } from "../packages/cf-hub/src/web-assets.ts";
-import { bindTestDevice } from "./device.mjs";
+import { setDefaultCACertificates, getCACertificates } from "node:tls";
+import { validateOutboundTargetUrl } from "../packages/core/src/outbound-auditor.ts";
+import { bindTestDevice, runDevice } from "./device.mjs";
 import { officeOptions } from "./start.mjs";
 
 // Check the default Node entry without the memory database's HTTP exception.
@@ -65,7 +67,7 @@ test("HTTP dashboard and native HTTPS interoperability", async t => {
   const dir = mkdtempSync(join(tmpdir(), "office-test-"));
   t.after(() => rmSync(dir, { recursive: true }));
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-    "-subj", "/CN=office.test", "-keyout", "key", "-out", "cert"], { cwd: dir, stdio: "ignore" });
+    "-subj", "/CN=office.test", "-addext", "subjectAltName=IP:127.0.0.1,DNS:office.test", "-keyout", "key", "-out", "cert"], { cwd: dir, stdio: "ignore" });
   const tls = https.createServer({ key: readFileSync(join(dir, "key")), cert: readFileSync(join(dir, "cert")) }, (incoming, res) => {
     const proxy = http.request({ host: "127.0.0.1", port: inst.port, method: incoming.method,
       path: incoming.url, headers: { ...incoming.headers, "x-forwarded-proto": "https" } }, upstream => {
@@ -174,9 +176,84 @@ test("HTTP dashboard and native HTTPS interoperability", async t => {
   assert.equal(await getEnrollmentEnvelope({ ...ctx, ctx }), enrollment.wrappedDataKeyBlob);
   await assert.rejects(enrollDeviceWithFamilyHub({ ...ctx, deviceId: crypto.randomUUID(), enrollmentCode: code, publicKeySpkiB64 }));
 
+  // Exercise the real signed transport. Redirect only the test TCP destination to loopback.
+  const origin = "http://192.168.10.2:18787";
+  const params = { origin, familyId, passkey: family, email: "admin@example.invalid" };
+  const drop = http.createServer(req => req.socket.destroy());
+  await new Promise(resolve => drop.listen(0, "127.0.0.1", resolve));
+  t.after(() => drop.close());
+  let offline = false;
+  let lastPulse;
+  const fetchImpl = (url, init) => {
+    assert.equal(new URL(url).origin, origin);
+    assert.equal(init.redirect, "error");
+    if (url.endsWith("/sync/pulse")) {
+      lastPulse = init;
+      assert.ok(!init.body.includes("office-test") && !init.body.includes(params.email));
+      for (const event of JSON.parse(init.body).eventsBatch) assert.match(event.e2eeDetailBlob, /^v1\./);
+    }
+    const target = offline ? "http://127.0.0.1:" + drop.address().port : ctx.hubApiBaseUrl;
+    return fetch(url.replace(origin, target), init);
+  };
+  const connect = async (override = {}) => {
+    const device = await bindTestDevice({ ...params, fetchImpl, dir: mkdtempSync(join(dir, "client-")),
+      enrollmentCode: override.enrollmentCode ?? await issueCode(), ...override });
+    t.after(() => device.close());
+    return device;
+  };
   const probeCode = await issueCode();
-  assert.match(await bindTestDevice(ctx.hubApiBaseUrl, probeCode), /^[0-9a-f-]{36}$/);
-  await assert.rejects(bindTestDevice(ctx.hubApiBaseUrl, probeCode), /Enrollment HTTP 4/);
+  const first = await connect({ enrollmentCode: probeCode });
+  await assert.rejects(connect({ enrollmentCode: probeCode }), /HTTP 4/);
+  const second = await connect();
+  assert.notEqual(first.deviceId, second.deviceId);
+  await Promise.all([first.sample(), second.sample()]);
+  for (const result of await Promise.all([first.pulse(), second.pulse()])) {
+    assert.equal(result.response.ack.inserted, 1);
+    assert.equal(result.syncedEventsCount, 1);
+  }
+  assert.equal((await second.pulse()).syncedEventsCount, 0);
+
+  const endpoint = ctx.hubApiBaseUrl + "/api/v1/sync/pulse";
+  assert.equal((await fetch(endpoint, lastPulse)).status, 409);
+  const badHeaders = { ...lastPulse.headers, "X-Agy-Nonce": crypto.randomUUID().replaceAll("-", "") };
+  assert.equal((await fetch(endpoint, { ...lastPulse, headers: badHeaders })).status, 401);
+
+  // Lose both inner attempts, restore connectivity and wait for the real queue backoff.
+  const stop = new AbortController();
+  const timeout = setTimeout(() => stop.abort(), 40000);
+  t.after(() => clearTimeout(timeout));
+  offline = true;
+  let recovered = false;
+  await runDevice({ sample: first.sample, async pulse() {
+    try {
+      const result = await first.pulse();
+      if (result.syncedEventsCount === 1) {
+        recovered = true;
+        stop.abort();
+      }
+      return result;
+    } finally { offline = false; }
+  } }, stop.signal, 3000);
+  clearTimeout(timeout);
+  assert.ok(recovered);
+  assert.equal((await first.pulse()).syncedEventsCount, 0);
+
+  // Trust only this fixture CA for the Node HTTPS request; retain certificate validation.
+  const previous = getCACertificates();
+  try {
+    setDefaultCACertificates([readFileSync(join(dir, "cert"), "utf8")]);
+    const secure = await connect({ origin: "https://127.0.0.1:" + tls.address().port, fetchImpl: undefined });
+    await secure.sample();
+    assert.equal((await secure.pulse()).response.ack.inserted, 1);
+  } finally { setDefaultCACertificates(previous); }
+
+  // Verify the four accepted samples reached the actual server rollup.
+  await inst.runAlarmsNow(true);
+  const detail = await fetch(ctx.hubApiBaseUrl + "/api/v1/dashboard/members/" + adminAccountBlindId + "/detail", {
+    headers: { "X-Agy-Admin-Token": inst.dashboardAdminToken },
+  });
+  assert.equal(detail.status, 200);
+  assert.equal((await detail.json()).daily7d.reduce((sum, day) => sum + day.totalTokens, 0), 12);
 
   // Cross-decrypt both directions, including a PKCS#8 round trip, with real browser modules.
   const native = await pageFor(true);
@@ -212,4 +289,18 @@ test("HTTP dashboard and native HTTPS interoperability", async t => {
     assert.ok(ok);
   }
   assert.deepEqual(errors, []);
+});
+
+test("office HTTP requires a pinned private origin and an agent route", () => {
+  const path = "/api/v1/sync/pulse";
+  const origin = "http://192.168.10.2:18787";
+  assert.throws(() => validateOutboundTargetUrl(origin + path, { allowLocalhostHttp: true }));
+  assert.doesNotThrow(() => validateOutboundTargetUrl(origin + path, { officeTestOrigin: origin }));
+  for (const target of ["http://example.com:18787", "http://172.32.0.1:18787", "http://127.0.0.1:18787",
+    "http://10.0.0.1:8787", "http://10.0.0.1:80", "ws://10.0.0.1:18787"]) {
+    assert.throws(() => validateOutboundTargetUrl(target + path, { officeTestOrigin: target }));
+  }
+  for (const url of [origin + "/api/v1/dashboard/summary", origin + path + "#x", "http://10.0.0.2:18787" + path]) {
+    assert.throws(() => validateOutboundTargetUrl(url, { officeTestOrigin: origin }));
+  }
 });

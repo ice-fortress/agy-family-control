@@ -493,7 +493,7 @@ async function fetchThroughHttpProxy(params: {
  */
 export function validateOutboundTargetUrl(
   rawUrl: string,
-  options?: { allowLocalhostHttp?: boolean },
+  options?: { allowLocalhostHttp?: boolean; officeTestOrigin?: string },
 ): { sanitizedOriginAndPath: string; endpointPath: string; parsedUrl: URL } {
   let parsedUrl: URL;
   try {
@@ -510,7 +510,16 @@ export function validateOutboundTargetUrl(
   const allowedSecureProtocols = new Set(["https:", "wss:"]);
   const allowedLocalProtocols = new Set(["http:", "ws:", "https:", "wss:"]);
 
-  if (options?.allowLocalhostHttp && isLocal) {
+  // An explicit, pinned test origin only permits the three HTTP agent routes.
+  if (options?.officeTestOrigin !== undefined) {
+    const port = Number(parsedUrl.port);
+    if (parsedUrl.protocol !== "http:" || parsedUrl.origin !== options.officeTestOrigin ||
+        !net.isIPv4(parsedUrl.hostname) || !/^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(parsedUrl.hostname) ||
+        port < 1024 || port === 8787 || parsedUrl.hash ||
+        !["/api/v1/agent/enroll", "/api/v1/agent/enrollment-key", "/api/v1/sync/pulse"].includes(parsedUrl.pathname)) {
+      throw new Error("Invalid office HTTP test target");
+    }
+  } else if (options?.allowLocalhostHttp && isLocal) {
     if (!allowedLocalProtocols.has(parsedUrl.protocol)) {
       throw new Error(`Disallowed local protocol: ${parsedUrl.protocol}`);
     }
@@ -628,6 +637,7 @@ export interface AuditedFetchParams<TPayload> {
   readonly auditFilePath?: string;
   readonly maxAuditFileBytes?: number;
   readonly allowLocalhostHttp?: boolean;
+  readonly officeTestOrigin?: string;
   readonly timeoutMs?: number;
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly proxyUrl?: string | null;
@@ -655,7 +665,7 @@ export async function auditedFetch<TPayload = undefined>(
 ): Promise<AuditedFetchResult> {
   const { sanitizedOriginAndPath, endpointPath } = validateOutboundTargetUrl(
     params.url,
-    { allowLocalhostHttp: params.allowLocalhostHttp },
+    { allowLocalhostHttp: params.allowLocalhostHttp, officeTestOrigin: params.officeTestOrigin },
   );
 
   // Inspect custom headers for accidental secret/email/IP leakage
@@ -734,7 +744,7 @@ export async function auditedFetch<TPayload = undefined>(
     }
     let response: Response;
     let proxyUsed = false;
-    const resolvedProxy = !params.fetchImpl
+    const resolvedProxy = !params.fetchImpl && !params.officeTestOrigin
       ? await resolveOutboundProxyUrl({
           targetUrl: sanitizedOriginAndPath,
           proxyUrl: params.proxyUrl,
